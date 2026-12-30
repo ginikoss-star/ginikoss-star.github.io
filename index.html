@@ -11,6 +11,7 @@
 body{font:17px/1.45 "Segoe UI",system-ui,sans-serif;background:#eef1f0;color:#17231f;max-width:700px;margin:auto;padding:14px 14px calc(30px + env(safe-area-inset-bottom))}
 button,input,select{font:inherit;width:100%;padding:13px;margin:5px 0;border:1px solid #bccac4;border-radius:8px;background:#fff;color:inherit}
 button{background:#0b6b52;border-color:#0b6b52;color:#fff;cursor:pointer}
+button.config{background:#729ABB;border-color:#729ABB}
 button.plain{background:#fff;color:#0b6b52}
 details,.box{background:#fff;border:1px solid #cbd5d1;border-radius:8px;padding:12px;margin:8px 0;overflow-wrap:anywhere}
 summary{cursor:pointer;font-weight:600}
@@ -25,7 +26,8 @@ h2{margin:14px 0 6px}
 const CLIENT_ID='458285272909-6usmerkappfi7tueuu5gekmg55u6ag9m.apps.googleusercontent.com';
 const API='https://script.google.com/macros/s/AKfycbzF52WNryysn6n3WXis4ednIugASm0guwE4Gmj4nIGVZphPlukIiTFi9Q3wrU41xizLDQ/exec';
 const $=s=>document.querySelector(s), esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-let token,D,screen='home',picked='',busy=false,requestId=crypto.randomUUID();
+let token,D,screen='home',picked='',busy=false,requestId=crypto.randomUUID(),query='';
+const opened=new Set(),photos={};
 const say=t=>$('#msg').textContent=t;
 
 async function api(body){
@@ -51,8 +53,16 @@ const where=p=>{
   return 'Tote '+id+(t&&t.parent?', in location '+t.parent.slice(2):', not in a location');
 };
 const label=i=>`${i.id}: ${i.description} (${i.units})`;
-const itemRows=parent=>D.items.filter(i=>i.parent===parent).map(i=>`<div>${esc(label(i))}</div>`).join('')||'<div>No items.</div>';
-
+// A section that stays open when the screen redraws.
+const fold=(key,title,body,extra='')=>`<details data-key="${esc(key)}" ${opened.has(key)?'open':''} ${extra}><summary>${esc(title)}</summary>${body}</details>`;
+const itemCard=(i,from='')=>fold('I|'+i.id,label(i),`<div class="photo"></div><p>Units: ${esc(i.units)}<br>Where: ${esc(where(i.parent))}</p><label>Units<input type="number" min="0" step="any" class="units" value="${esc(i.units)}"></label><button data-units>Save units</button>${from?`<button class="plain" data-move="item" data-thing="${esc(i.id)}" data-from="${esc(from)}" data-to="">Remove from this ${from[0]==='L'?'location':'tote'}</button>`:''}<label>Add or replace picture<input type="file" accept="image/*" class="newphoto"></label>`,`data-item="${esc(i.id)}"`);
+const stored=p=>(inside(p,'item').map(i=>itemCard(i,p)).join('')||'<p>No items.</p>')+mover('Add item','item',inside('','item'),'',p);
+function toteCard(t){
+  const p='T|'+t.id;
+  const place=t.parent?`<button class="plain" data-move="tote" data-thing="${esc(t.id)}" data-from="${esc(t.parent)}" data-to="">Remove tote from location</button>`
+    :D.locations.length?`<div class="box">Put this tote in a location<select>${D.locations.map(l=>`<option>${esc(l.id)}</option>`).join('')}</select><button data-place="${esc(t.id)}">Move tote</button></div>`:'';
+  return fold(p,'Tote '+t.id,`<p>${t.parent?'In location '+esc(t.parent.slice(2)):'Not in a location'}</p>${stored(p)}${place}`);
+}
 // A dropdown plus a button that moves whatever is chosen.
 function mover(title,kind,list,from,to){
   if(!list.length)return `<div class="box">${title}: nothing available.</div>`;
@@ -62,9 +72,11 @@ const inside=(p,kind)=>(kind==='item'?D.items:D.totes).filter(x=>x.parent===p);
 const contents=p=>mover('Add item','item',inside('','item'),'',p)+mover('Remove item','item',inside(p,'item'),p,'');
 
 const screens={
-  home:()=>`<h1>Home Inventory</h1>`+[['items','Items'],['locations','Locations'],['addItem','Add item'],['addLocation','Add location'],['addTote','Add tote'],['move','Move Inventory']].map(([s,t])=>`<button data-go="${s}">${t}</button>`).join(''),
-  items:()=>`<h2>Items</h2><input id="search" placeholder="Search">`+(D.items.map(i=>`<details data-item="${esc(i.id)}"><summary>${esc(label(i))}</summary><p>Units: ${esc(i.units)}<br>Where: ${esc(where(i.parent))}</p><div class="photo"></div>${i.hasPhoto?'<button class="plain" data-photo>Show picture</button>':''}<label>Units<input type="number" min="0" step="any" class="units" value="${esc(i.units)}"></label><button data-units>Save units</button><label>Add or replace picture<input type="file" accept="image/*" class="newphoto"></label></details>`).join('')||'<p>No items yet. Use Add item.</p>'),
-  locations:()=>`<h2>Locations</h2>`+(D.locations.map(l=>`<details><summary>${esc(l.id)}</summary>${itemRows('L|'+l.id)}${inside('L|'+l.id,'tote').map(t=>`<div class="box"><b>Tote ${esc(t.id)}</b>${itemRows('T|'+t.id)}</div>`).join('')}</details>`).join('')||'<p>No locations yet. Use Add location.</p>'),
+  home:()=>`<h1>Home Inventory</h1>`+[['items','Items'],['locations','Locations'],['totes','Totes'],['move','Move Inventory'],['config','Configuration']].map(([s,t])=>`<button data-go="${s}" class="${s==='config'?'config':''}">${t}</button>`).join(''),
+  config:()=>`<h2>Configuration</h2>`+[['addItem','Add item'],['addLocation','Add location'],['addTote','Add tote']].map(([s,t])=>`<button data-go="${s}">${t}</button>`).join(''),
+  items:()=>`<h2>Items</h2><input id="search" placeholder="Search" value="${esc(query)}">`+(D.items.map(i=>itemCard(i)).join('')||'<p>No items yet. Add one under Configuration.</p>'),
+  locations:()=>`<h2>Locations</h2>`+(D.locations.map(l=>{const p='L|'+l.id;return fold(p,l.id,stored(p)+inside(p,'tote').map(toteCard).join('')+mover('Add tote','tote',inside('','tote'),'',p))}).join('')||'<p>No locations yet. Add one under Configuration.</p>'),
+  totes:()=>`<h2>Totes</h2>`+(D.totes.map(toteCard).join('')||'<p>No totes yet. Add one under Configuration.</p>'),
   addItem:()=>`<h2>Add item</h2><input id="description" placeholder="Description"><label>Number of units<input id="units" type="number" min="0" step="any" value="1"></label><label>Picture (optional)<input id="photo" type="file" accept="image/*"></label><button data-add="item">Create item</button>`,
   addLocation:()=>`<h2>Add location</h2><input id="id" placeholder="Location identifier"><button data-add="location">Create location</button>`,
   addTote:()=>`<h2>Add tote</h2><input id="id" placeholder="Tote identifier, such as TREE99"><button data-add="tote">Create tote</button>`,
@@ -79,7 +91,30 @@ const screens={
     return h;
   }
 };
-function render(){if(D)$('#view').innerHTML=(screen==='home'?'':'<button class="plain" data-go="home">Back to home</button>')+screens[screen]()}
+function render(){
+  if(!D)return;
+  $('#view').innerHTML=(screen==='home'?'':'<button class="plain" data-go="home">Back to home</button>')+screens[screen]();
+  filter();
+  document.querySelectorAll('details[data-item][open]').forEach(showPhoto);
+}
+function filter(){
+  if(screen==='items')document.querySelectorAll('[data-item]').forEach(x=>x.hidden=!x.querySelector('summary').textContent.toLowerCase().includes(query.toLowerCase()));
+}
+// Fetches a picture once, then reuses it.
+async function showPhoto(card){
+  const id=card.dataset.item,box=card.querySelector('.photo');
+  if(!D.items.find(i=>i.id===id)?.hasPhoto||box.innerHTML)return;
+  box.textContent='Loading picture…';
+  try{
+    photos[id]??=fetch(API,{method:'POST',body:JSON.stringify({action:'photo',id,token})}).then(r=>r.json()).then(j=>{if(!j.ok)throw Error(j.error);return j.photo});
+    box.innerHTML=`<img alt="Picture of ${esc(id)}" src="${esc(await photos[id])}">`;
+  }catch(e){delete photos[id];box.textContent='Picture did not load. Close and reopen the item to retry.'}
+}
+document.addEventListener('toggle',e=>{
+  const d=e.target;
+  if(!d.isConnected)return;
+  if(d.open){opened.add(d.dataset.key);if(d.dataset.item)showPhoto(d)}else opened.delete(d.dataset.key);
+},true);
 
 // Shrinks a picture so it fits in one spreadsheet cell.
 async function shrink(file){
@@ -98,7 +133,7 @@ async function shrink(file){
 document.addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b)return;
   const d=b.dataset,row=b.closest('[data-item]'),id=row?.dataset.item;
-  if(d.go){screen=d.go;picked='';say('');render();if(token&&!busy&&await api({action:'load'}))render()}
+  if(d.go){screen=d.go;picked='';query='';opened.clear();for(const k in photos)delete photos[k];say('');render();if(token&&!busy&&await api({action:'load'}))render()}
   if(d.add){
     let body;
     try{body=d.add==='item'?{action:'addItem',description:$('#description').value,units:$('#units').value,photo:await shrink($('#photo').files[0]),requestId}:{action:'addPlace',kind:d.add,id:$('#id').value}}
@@ -109,26 +144,24 @@ document.addEventListener('click',async e=>{
     }
   }
   if(d.move){
-    const thing=b.parentElement.querySelector('select').value;
+    const thing=d.thing||b.parentElement.querySelector('select').value;
     if(await api({action:'move',kind:d.move,id:thing,from:d.from,to:d.to})){render();say('Moved '+thing)}
   }
-  if(d.units!==undefined&&await api({action:'editItem',id,units:row.querySelector('.units').value})){render();say('Saved.')}
-  if(d.photo!==undefined){
-    const j=await api({action:'photo',id});
-    if(j){row.querySelector('.photo').innerHTML=`<img alt="Picture of ${esc(id)}" src="${esc(j.photo)}">`;b.remove()}
+  if(d.place){
+    const to='L|'+b.parentElement.querySelector('select').value;
+    if(await api({action:'move',kind:'tote',id:d.place,from:'',to})){render();say('Moved '+d.place)}
   }
+  if(d.units!==undefined&&await api({action:'editItem',id,units:row.querySelector('.units').value})){render();say('Saved.')}
 });
 document.addEventListener('change',async e=>{
   const t=e.target;
   if(t.id==='pick'){picked=t.value;render()}
   if(t.classList.contains('newphoto')){
-    try{if(await api({action:'editItem',id:t.closest('[data-item]').dataset.item,photo:await shrink(t.files[0])})){render();say('Picture saved.')}}
+    try{const id=t.closest('[data-item]').dataset.item;if(await api({action:'editItem',id,photo:await shrink(t.files[0])})){delete photos[id];render();say('Picture saved.')}}
     catch(err){say('That picture could not be read. Try a JPEG or PNG.')}
   }
 });
-document.addEventListener('input',e=>{
-  if(e.target.id==='search')document.querySelectorAll('[data-item]').forEach(x=>x.hidden=!x.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
-});
+document.addEventListener('input',e=>{if(e.target.id==='search'){query=e.target.value;filter()}});
 onload=()=>{
   google.accounts.id.initialize({client_id:CLIENT_ID,auto_select:true,callback:async r=>{token=r.credential;$('#signin').innerHTML='';if(await api({action:'load'}))render()}});
   google.accounts.id.renderButton($('#signin'),{theme:'outline',size:'large'});
