@@ -3,152 +3,137 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="apple-mobile-web-app-capable" content="yes">
 <title>Home Inventory</title>
 <link rel="manifest" href="manifest.json">
 <script src="https://accounts.google.com/gsi/client"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <style>
-:root{--bg:#eef1f0;--card:#fff;--ink:#17231f;--line:#cbd5d1;--accent:#0b6b52}
-*{box-sizing:border-box}body{margin:0;font:16px/1.45 "Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--ink)}
-nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:2}
-nav button{flex:1;border:0;background:none;color:var(--ink);padding:12px 2px;font-size:13px}
-nav button.on{color:var(--accent);font-weight:700}nav [data-v=Scan]{background:var(--accent);color:#fff}
-main{padding:16px 16px 90px;max-width:1100px}
-section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:12px;overflow-x:auto}
-input,select,button.act{font:inherit;padding:11px;border:1px solid var(--line);border-radius:6px;width:100%;margin:4px 0}
-button.act{background:var(--accent);color:#fff;border:0;width:auto;cursor:pointer}
-.row{display:flex;gap:6px}
-table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:8px;border-bottom:1px solid var(--line)}
-.label{display:inline-block;text-align:center;border:1px dashed #888;padding:10px;margin:4px;break-inside:avoid}.label div{display:flex;justify-content:center}
-#msg{position:sticky;top:0;padding:8px 16px;background:#17231f;color:#fff;z-index:3}#msg:empty{display:none}
-@media(min-width:800px){nav{top:0;right:auto;width:180px;flex-direction:column;justify-content:flex-start;border-right:1px solid var(--line)}nav button{flex:none;text-align:left;padding:14px 20px}main,#msg{margin-left:180px}}
-@media print{nav,#msg,.noprint{display:none}main{margin:0}section{border:0}}
+*{box-sizing:border-box}
+body{font:17px/1.45 "Segoe UI",system-ui,sans-serif;background:#eef1f0;color:#17231f;max-width:700px;margin:auto;padding:14px 14px calc(30px + env(safe-area-inset-bottom))}
+button,input,select{font:inherit;width:100%;padding:13px;margin:5px 0;border:1px solid #bccac4;border-radius:8px;background:#fff;color:inherit}
+button{background:#0b6b52;border-color:#0b6b52;color:#fff;cursor:pointer}
+button.plain{background:#fff;color:#0b6b52}
+details,.box{background:#fff;border:1px solid #cbd5d1;border-radius:8px;padding:12px;margin:8px 0;overflow-wrap:anywhere}
+summary{cursor:pointer;font-weight:600}
+img{max-width:100%;border-radius:8px}
+h2{margin:14px 0 6px}
+#msg{position:sticky;top:0;background:#17231f;color:#fff;padding:9px;border-radius:6px}#msg:empty{display:none}
 </style>
 </head>
 <body>
-<nav></nav><div id="msg" role="status"></div>
-<main><div id="signin"></div><div id="scanner"></div><div id="view"></div></main>
+<div id="msg" role="status"></div><div id="signin"></div><main id="view"></main>
 <script>
-// Fill these two in (see README).
-const CLIENT_ID='458285272909-6usmerkappfi7tueuu5gekmg55u6ag9m.apps.googleusercontent.com', API='https://script.google.com/macros/s/AKfycbzF52WNryysn6n3WXis4ednIugASm0guwE4Gmj4nIGVZphPlukIiTFi9Q3wrU41xizLDQ/exec';
+const CLIENT_ID='458285272909-6usmerkappfi7tueuu5gekmg55u6ag9m.apps.googleusercontent.com';
+const API='https://script.google.com/macros/s/AKfycbzF52WNryysn6n3WXis4ednIugASm0guwE4Gmj4nIGVZphPlukIiTFi9Q3wrU41xizLDQ/exec';
 const $=s=>document.querySelector(s), esc=v=>String(v??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
-let token,D,tab='Home',synced,busy=false,pending,scanner,query='',current='';
-let form={mode:'Putaway',from:'',item:'',to:'',qty:'1',reason:''};
+let token,D,screen='home',picked='',busy=false,requestId=crypto.randomUUID();
 const say=t=>$('#msg').textContent=t;
 
 async function api(body){
-  const r=await fetch(API,{method:'POST',body:JSON.stringify({...body,token})});
-  const j=await r.json();
-  if(!j.ok){if(j.error==='SIGN_IN'){google.accounts.id.prompt();throw Error('Sign in again, then retry.')}throw Error(j.error)}
-  D=j.data;synced=new Date();
-}
-async function sync(){if(!token||busy)return;try{await api({action:'load'});if(!['Move','Manage'].includes(tab))render()}catch(e){say(e.message)}}
-// The same unchanged request keeps its ID, so retrying after a dropped connection cannot double count.
-async function send(body){
-  if(busy)return false;busy=true;say('Saving…');
-  const key=JSON.stringify(body);
-  if(pending?.key!==key)pending={key,id:crypto.randomUUID()};
-  try{await api({...body,requestId:pending.id});pending=null;say('Saved.');return true}
-  catch(e){say('Not confirmed: '+e.message);return false}
+  if(busy)return false;
+  busy=true;say('Working…');
+  try{
+    const j=await(await fetch(API,{method:'POST',body:JSON.stringify({...body,token})})).json();
+    if(!j.ok){
+      if(j.error.startsWith('Please sign in'))google.accounts.id.prompt();
+      else if(body.action==='move'){busy=false;await api({action:'load'});render()}
+      say(j.error);return false;
+    }
+    D=j.data;say('');return j;
+  }catch(e){say('Could not reach your inventory. Check your connection and try again.');return false}
   finally{busy=false}
 }
 
-const item=id=>D.Items.find(i=>i.ItemID===id||(i.Barcode!==''&&String(i.Barcode)===id));
-const tote=id=>D.Totes.find(t=>t.ToteID===id), loc=id=>D.Locations.find(l=>l.LocationID===id);
-const area=id=>D.Areas.find(a=>a.AreaID===id);
-const stock=()=>D.InventoryBalances.filter(b=>b.Quantity>0).map(b=>{
-  const l=b.ToteID?tote(b.ToteID)?.LocationID:b.LocationID, i=item(b.ItemID)||{};
-  return{id:b.ItemID,name:i.ItemName,cat:i.CategoryID,area:area(loc(l)?.AreaID)?.AreaName,loc:l,tote:b.ToteID||'Direct',qty:b.Quantity,value:b.Quantity*(i.ReplacementValue||0),updated:b.LastUpdated}
-});
-const table=(head,rs)=>rs.length?'<table><tr>'+head.map(h=>'<th>'+h).join('')+'</tr>'+rs.map(r=>'<tr>'+r.map(c=>'<td>'+esc(c)).join('')+'</tr>').join('')+'</table>':'<p>Nothing here yet.</p>';
-const stockTable=rs=>table(['Item','ID','Qty','Area','Location','Tote'],rs.map(s=>[s.name,s.id,s.qty,s.area,s.loc,s.tote]));
-const opts=(list,k,n)=>list.filter(r=>r.Status==='Active').map(r=>`<option value="${esc(r[k])}">${esc(r[n])}</option>`).join('');
-const field=(k,label)=>`<label>${label}<div class="row"><input data-f="${k}" value="${esc(form[k])}" list="${k==='item'?'items':'places'}"><button class="act" data-scan="${k}">Scan</button></div></label>`;
-
-const views={
-Home(){const s=stock(),sum=k=>s.reduce((a,r)=>a+r[k],0),n=x=>x.filter(r=>r.Status==='Active').length;
-  return `<section><h2>Hello, ${esc(D.user.name)}</h2>${table(['Items','Units','Areas','Locations','Totes','Replacement value'],[[n(D.Items),+sum('qty').toFixed(3),n(D.Areas),n(D.Locations),n(D.Totes),'$'+sum('value').toFixed(2)]])}<p>Last synced ${synced.toLocaleTimeString()}</p><button class="act" data-do="sync">Refresh now</button></section>`},
-Scan(){const id=current,i=item(id),t=tote(id),l=loc(id),s=stock();let h='';
-  if(t)h=`<h2>${esc(t.ToteName)} (${esc(id)})</h2><p>In ${esc(t.LocationID)}</p><p>${esc(t.Description)}</p>`+stockTable(s.filter(r=>r.tote===id))+`<label>Move whole tote to<select id="dest">${opts(D.Locations,'LocationID','LocationID')}</select></label><button class="act" data-do="relocate">Move tote</button>`;
-  else if(l)h=`<h2>${esc(l.LocationName)} (${esc(id)})</h2><p>${esc(area(l.AreaID)?.AreaName)}. ${esc(l.Description)}</p><p>Totes: ${esc(D.Totes.filter(t=>t.LocationID===id).map(t=>t.ToteID).join(', ')||'none')}</p>`+stockTable(s.filter(r=>r.loc===id));
-  else if(i)h=`<h2>${esc(i.ItemName)} (${esc(i.ItemID)})</h2><p>${esc(i.Description)}</p><p>Total: ${s.filter(r=>r.id===i.ItemID).reduce((a,r)=>a+r.qty,0)}</p>`+stockTable(s.filter(r=>r.id===i.ItemID));
-  else if(id)h=`<p>“${esc(id)}” is not a known ID or barcode. Add it under Manage if it is new.</p>`;
-  const go=i?`<button class="act" data-go="Putaway:item">Put away</button> <button class="act" data-go="Pick:item">Pick</button>`:t||l?`<button class="act" data-go="Putaway:to">Put away here</button> <button class="act" data-go="Pick:from">Pick from here</button> <button class="act" data-go="Transfer:from">Transfer</button>`:'';
-  return `<section><button class="act" data-scan="current">Scan a code</button><div class="row"><input id="manual" placeholder="Or type an ID or barcode"><button class="act" data-do="find">Find</button></div></section>${h?'<section>'+h+go+'</section>':''}`},
-Move(){const m=form.mode;
-  return `<section><select data-f="mode">${['Putaway','Pick','Transfer'].map(x=>`<option ${x===m?'selected':''}>${x}</option>`).join('')}</select>
-  ${m!=='Putaway'?field('from','From tote or location'):''}${field('item','Item')}<label>Quantity<input data-f="qty" type="number" min="0.001" step="any" inputmode="decimal" value="${esc(form.qty)}"></label>${m!=='Pick'?field('to','To tote or location'):''}
-  ${m!=='Transfer'?`<label>Reason<select data-f="reason">${(m==='Pick'?['Picking','Consumption','Damage','Disposal','Inventory removal','Inventory adjustment']:['Putaway','Initial inventory','Inventory return','Inventory adjustment']).map(x=>`<option ${x===form.reason?'selected':''}>${x}</option>`).join('')}</select></label>`:''}
-  <button class="act" data-do="move">Review and confirm</button></section>`},
-Inventory(){return `<section><input id="q" placeholder="Search item, ID, tote, location or area" value="${esc(query)}"><div id="results">${results()}</div><button class="act noprint" data-do="csv">Export CSV</button></section>`},
-History(){const u=id=>D.Users.find(x=>x.UserID===id)?.Name||id;
-  return `<section><input id="h" placeholder="Filter by date, user, item, tote, location or type">${table(['When','Who','Type','Item','Qty','From','To'],[...D.InventoryMovements].reverse().map(m=>[new Date(m.DateTime).toLocaleString(),u(m.UserID),m.TransactionType,item(m.ItemID)?.ItemName,m.Quantity,m.SourceToteID&&m.TransactionType!=='Tote relocation'?m.SourceToteID:m.SourceLocationID,m.DestinationToteID&&m.TransactionType!=='Tote relocation'?m.DestinationToteID:m.DestinationLocationID]))}</section>`},
-Manage(){const admin=D.user.role==='ADMINISTRATOR';
-  return `<section class="noprint"><h2>Add a record</h2><select id="kind">${(admin?['Items','Totes','Locations','Areas']:['Items']).map(k=>`<option>${k}</option>`).join('')}</select>
-  <input id="name" placeholder="Name"><input id="description" placeholder="Description"><input id="prefix" placeholder="Area prefix, e.g. BASE (areas only)">
-  <select id="parent"><option value="">Parent (locations: area, totes: location)</option>${opts(D.Areas,'AreaID','AreaName')}${opts(D.Locations,'LocationID','LocationID')}</select>
-  <input id="barcode" placeholder="Barcode (items)"><input id="unit" placeholder="Unit (items)"><input id="value" type="number" placeholder="Replacement value each (items)">
-  <button class="act" data-do="create">Add record</button></section><section><button class="act noprint" data-do="print">Print QR labels</button><div id="labels"></div></section>`}
+const where=p=>{
+  if(!p)return 'Not located';
+  const id=p.slice(2);
+  if(p[0]==='L')return 'Location '+id;
+  const t=D.totes.find(t=>t.id===id);
+  return 'Tote '+id+(t&&t.parent?', in location '+t.parent.slice(2):', not in a location');
 };
-const found=()=>stock().filter(s=>(Object.values(s).join(' ')+' '+(item(s.id)?.Description||'')+' '+(item(s.id)?.Barcode||'')).toLowerCase().includes(query.toLowerCase()));
-const results=()=>stockTable(found());
+const label=i=>`${i.id}: ${i.description} (${i.units})`;
+const itemRows=parent=>D.items.filter(i=>i.parent===parent).map(i=>`<div>${esc(label(i))}</div>`).join('')||'<div>No items.</div>';
 
-function render(){
-  if(!D)return;
-  $('nav').innerHTML=['Home','Scan','Move','Inventory','History','Manage'].map(v=>`<button data-v="${v}" class="${v===tab?'on':''}">${v}</button>`).join('');
-  $('#view').innerHTML=views[tab]()+`<datalist id="items">${opts(D.Items,'ItemID','ItemName')}</datalist><datalist id="places">${opts(D.Totes,'ToteID','ToteName')}${opts(D.Locations,'LocationID','LocationName')}</datalist>`;
-  if(tab==='Manage')[...D.Locations.map(l=>[l.LocationID,l.LocationName]),...D.Totes.map(t=>[t.ToteID,t.ToteName]),...D.Items.map(i=>[i.ItemID,i.ItemName])].forEach(([id,name])=>{
-    const el=document.createElement('div');el.className='label';el.innerHTML=`<div></div><b>${esc(id)}</b><br>${esc(name)}`;$('#labels').append(el);new QRCode(el.firstChild,{text:id,width:120,height:120});
-  });
+// A dropdown plus a button that moves whatever is chosen.
+function mover(title,kind,list,from,to){
+  if(!list.length)return `<div class="box">${title}: nothing available.</div>`;
+  return `<div class="box">${title}<select>${list.map(x=>`<option value="${esc(x.id)}">${esc(kind==='item'?label(x):x.id)}</option>`).join('')}</select><button data-move="${kind}" data-from="${esc(from)}" data-to="${esc(to)}">${title}</button></div>`;
 }
-async function stopScan(){if(scanner){await scanner.clear().catch(()=>{});scanner=null}}
-function scan(key){
-  stopScan();
-  scanner=new Html5QrcodeScanner('scanner',{fps:10,qrbox:220,rememberLastUsedCamera:true,showTorchButtonIfSupported:true});
-  scanner.render(async text=>{await stopScan();const v=text.trim();navigator.vibrate?.(80);say('Scanned '+v);if(key==='current')current=v;else form[key]=v;render()});
-  scrollTo(0,0);
+const inside=(p,kind)=>(kind==='item'?D.items:D.totes).filter(x=>x.parent===p);
+const contents=p=>mover('Add item','item',inside('','item'),'',p)+mover('Remove item','item',inside(p,'item'),p,'');
+
+const screens={
+  home:()=>`<h1>Home Inventory</h1>`+[['items','Items'],['locations','Locations'],['addItem','Add item'],['addLocation','Add location'],['addTote','Add tote'],['move','Move Inventory']].map(([s,t])=>`<button data-go="${s}">${t}</button>`).join(''),
+  items:()=>`<h2>Items</h2><input id="search" placeholder="Search">`+(D.items.map(i=>`<details data-item="${esc(i.id)}"><summary>${esc(label(i))}</summary><p>Units: ${esc(i.units)}<br>Where: ${esc(where(i.parent))}</p><div class="photo"></div>${i.hasPhoto?'<button class="plain" data-photo>Show picture</button>':''}<label>Units<input type="number" min="0" step="any" class="units" value="${esc(i.units)}"></label><button data-units>Save units</button><label>Add or replace picture<input type="file" accept="image/*" class="newphoto"></label></details>`).join('')||'<p>No items yet. Use Add item.</p>'),
+  locations:()=>`<h2>Locations</h2>`+(D.locations.map(l=>`<details><summary>${esc(l.id)}</summary>${itemRows('L|'+l.id)}${inside('L|'+l.id,'tote').map(t=>`<div class="box"><b>Tote ${esc(t.id)}</b>${itemRows('T|'+t.id)}</div>`).join('')}</details>`).join('')||'<p>No locations yet. Use Add location.</p>'),
+  addItem:()=>`<h2>Add item</h2><input id="description" placeholder="Description"><label>Number of units<input id="units" type="number" min="0" step="any" value="1"></label><label>Picture (optional)<input id="photo" type="file" accept="image/*"></label><button data-add="item">Create item</button>`,
+  addLocation:()=>`<h2>Add location</h2><input id="id" placeholder="Location identifier"><button data-add="location">Create location</button>`,
+  addTote:()=>`<h2>Add tote</h2><input id="id" placeholder="Tote identifier, such as TREE99"><button data-add="tote">Create tote</button>`,
+  move(){
+    const opts=(list,type,name)=>list.map(x=>{const v=type+'|'+x.id;return `<option value="${esc(v)}" ${v===picked?'selected':''}>${name} ${esc(x.id)}</option>`}).join('');
+    let h=`<h2>Move Inventory</h2><select id="pick"><option value="">Choose a location or tote</option>${opts(D.locations,'L','Location')}${opts(D.totes,'T','Tote')}</select>`;
+    if(picked[0]==='L'){
+      h+=contents(picked)+mover('Add tote','tote',inside('','tote'),'',picked)+mover('Remove tote','tote',inside(picked,'tote'),picked,'');
+      h+=inside(picked,'tote').map(t=>`<h2>Tote ${esc(t.id)}</h2>`+contents('T|'+t.id)).join('');
+    }
+    if(picked[0]==='T')h+=`<p>${esc(where(picked))}</p>`+contents(picked);
+    return h;
+  }
+};
+function render(){if(D)$('#view').innerHTML=(screen==='home'?'':'<button class="plain" data-go="home">Back to home</button>')+screens[screen]()}
+
+// Shrinks a picture so it fits in one spreadsheet cell.
+async function shrink(file){
+  if(!file)return '';
+  const img=await createImageBitmap(file),c=document.createElement('canvas');
+  let size=800,out;
+  do{
+    const k=Math.min(1,size/Math.max(img.width,img.height));
+    c.width=img.width*k;c.height=img.height*k;
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    out=c.toDataURL('image/jpeg',.6);size*=.8;
+  }while(out.length>45000);
+  return out;
 }
 
-document.addEventListener('input',e=>{
-  const t=e.target;
-  if(t.dataset.f){form[t.dataset.f]=t.value;if(t.dataset.f==='mode'){form.from=form.to=form.reason='';render()}}
-  if(t.id==='q'){query=t.value;$('#results').innerHTML=results()}
-  if(t.id==='h')document.querySelectorAll('#view tr').forEach((r,i)=>r.hidden=i>0&&!r.textContent.toLowerCase().includes(t.value.toLowerCase()));
-});
 document.addEventListener('click',async e=>{
   const b=e.target.closest('button');if(!b)return;
-  const {v,scan:s,go,do:act}=b.dataset;
-  if(v){await stopScan();tab=v;render()}
-  if(s)scan(s);
-  if(go){const[mode,k]=go.split(':');form={mode,from:'',item:'',to:'',qty:'1',reason:'',[k]:current};tab='Move';render()}
-  if(act==='sync')sync();
-  if(act==='find'){current=$('#manual').value.trim();render()}
-  if(act==='print')print();
-  if(act==='move'){
-    const from=form.mode==='Putaway'?'':form.from.trim(),to=form.mode==='Pick'?'':form.to.trim(),i=item(form.item.trim());
-    if(!i)return say('Unknown item. Add it under Manage first.');
-    if((form.mode!=='Putaway'&&!from)||(form.mode!=='Pick'&&!to))return say('Fill in the tote or location.');
-    if(!confirm(`${form.mode} ${form.qty} × ${i.ItemName}\nFrom: ${from||'outside'}\nTo: ${to||'out of inventory'}`))return;
-    if(await send({action:'move',itemId:i.ItemID,qty:form.qty,from,to,reason:form.reason})){form.item='';form.qty='1';render()}
+  const d=b.dataset,row=b.closest('[data-item]'),id=row?.dataset.item;
+  if(d.go){screen=d.go;picked='';say('');render();if(token&&!busy&&await api({action:'load'}))render()}
+  if(d.add){
+    let body;
+    try{body=d.add==='item'?{action:'addItem',description:$('#description').value,units:$('#units').value,photo:await shrink($('#photo').files[0]),requestId}:{action:'addPlace',kind:d.add,id:$('#id').value}}
+    catch(err){return say('That picture could not be read. Try a JPEG or PNG.')}
+    if(await api(body)){
+      requestId=crypto.randomUUID();render();
+      say(d.add==='item'?'Created '+D.items.at(-1).id:'Created.');
+    }
   }
-  if(act==='relocate'&&confirm('Move '+current+' to '+$('#dest').value+'?'))
-    if(await send({action:'relocate',toteId:current,to:$('#dest').value}))render();
-  if(act==='create'){
-    const fields={};['name','description','prefix','parent','barcode','unit','value'].forEach(k=>fields[k]=$('#'+k).value.trim());
-    if(await send({action:'create',kind:$('#kind').value,fields}))render();
+  if(d.move){
+    const thing=b.parentElement.querySelector('select').value;
+    if(await api({action:'move',kind:d.move,id:thing,from:d.from,to:d.to})){render();say('Moved '+thing)}
   }
-  if(act==='csv'){
-    const rs=found(),q=v=>'"'+String(v??'').replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"';
-    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([[Object.keys(rs[0]||{}),...rs.map(Object.values)].map(r=>r.map(q).join(',')).join('\n')],{type:'text/csv'}));a.download='inventory.csv';a.click();
+  if(d.units!==undefined&&await api({action:'editItem',id,units:row.querySelector('.units').value})){render();say('Saved.')}
+  if(d.photo!==undefined){
+    const j=await api({action:'photo',id});
+    if(j){row.querySelector('.photo').innerHTML=`<img alt="Picture of ${esc(id)}" src="${esc(j.photo)}">`;b.remove()}
   }
 });
+document.addEventListener('change',async e=>{
+  const t=e.target;
+  if(t.id==='pick'){picked=t.value;render()}
+  if(t.classList.contains('newphoto')){
+    try{if(await api({action:'editItem',id:t.closest('[data-item]').dataset.item,photo:await shrink(t.files[0])})){render();say('Picture saved.')}}
+    catch(err){say('That picture could not be read. Try a JPEG or PNG.')}
+  }
+});
+document.addEventListener('input',e=>{
+  if(e.target.id==='search')document.querySelectorAll('[data-item]').forEach(x=>x.hidden=!x.textContent.toLowerCase().includes(e.target.value.toLowerCase()));
+});
 onload=()=>{
-  google.accounts.id.initialize({client_id:CLIENT_ID,auto_select:true,callback:async r=>{token=r.credential;$('#signin').innerHTML='';say('Loading…');try{await api({action:'load'});say('');render()}catch(e){say(e.message)}}});
-  google.accounts.id.renderButton($('#signin'),{theme:'outline',size:'large'});google.accounts.id.prompt();
+  google.accounts.id.initialize({client_id:CLIENT_ID,auto_select:true,callback:async r=>{token=r.credential;$('#signin').innerHTML='';if(await api({action:'load'}))render()}});
+  google.accounts.id.renderButton($('#signin'),{theme:'outline',size:'large'});
+  google.accounts.id.prompt();
 };
-setInterval(()=>{if(!document.hidden)sync()},60000);
 </script>
 </body>
 </html>
